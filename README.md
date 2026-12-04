@@ -5,7 +5,7 @@ Docker image for the **Verus Electrum Server** umbrelOS app: [ElectrumX for Veru
 ## What is in the image
 
 - **ElectrumX**: `VerusCoin/electrumx` at a pinned commit (ElectrumX 1.8.6), with one fix in `patches/verus-hash-v2b2.patch`. Without it the server computes wrong block hashes from block 1,053,660 on (VerusHash 2.2 and PBaaS headers) and cannot follow the current chain.
-- **VerusHash**: the native module from `VerusCoin/verushashpy` at a pinned commit, built with `verushash/setup.py` (no `-march=native`, system libsodium). `verushash/arm_compat.py` makes it compile on arm64. It is *not* installed from PyPI: the `verushash` package there is unrelated.
+- **VerusHash**: the `verushash` module in `verushash/`, built from the VerusHash sources of `VerusCoin/verushash-node` with VerusHash 2.3 (Verus v1.3), portable code path only, so it gives the same hashes on x86 and arm64. Its `verushash_v2b2` is the block hash exactly as the Verus daemon v1.3.0 computes it; see `verushash/README.md`. It replaces `VerusCoin/verushashpy`, which has no VerusHash 2.3. It is *not* installed from PyPI: the `verushash` package there is unrelated.
 - **`app/supervisor.py`**: runs ElectrumX, restarts it if it exits, and serves the status page, its API and the Umbrel widget. Standard library only.
 - **`tests/selftest.py`**: runs during the image build. It checks block hashes and txids for real mainnet blocks from every header generation, on each architecture, so a broken hash module fails the build.
 

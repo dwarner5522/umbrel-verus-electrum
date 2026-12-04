@@ -1,6 +1,6 @@
 '''Build-time check: block hashes and txids computed by this image must match Verus mainnet.
 
-Covers every header generation (VerusHash 1.0, 2.0, 2.1, 2.2 and PBaaS headers with
+Covers every header generation (VerusHash 1.0, 2.0, 2.1, 2.2, 2.3 and PBaaS headers with
 variable-length solutions), so a miscompiled hash module fails the image build
 instead of failing weeks into a sync.
 '''
