@@ -19,7 +19,8 @@ from electrumx.server.db import DB
 from electrumx.server.env import Env
 
 work = tempfile.mkdtemp()
-os.environ.update(COIN='Verus', NET='mainnet', DB_DIRECTORY=work, DAEMON_URL='x', ELECTRUMX_DIR=ELECTRUMX_DIR)
+os.environ.update(COIN='Verus', NET='mainnet', DB_DIRECTORY=work, DAEMON_URL='x', ELECTRUMX_DIR=ELECTRUMX_DIR,
+                  ALLOW_ROOT='1')  # image builds run as root
 loop = asyncio.get_event_loop()
 
 
