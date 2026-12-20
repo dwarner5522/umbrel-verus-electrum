@@ -25,6 +25,7 @@ DAEMON_RPC_PORT = os.environ.get('DAEMON_RPC_PORT', '27486')
 DAEMON_RPC_USER = os.environ.get('DAEMON_RPC_USER', '')
 DAEMON_RPC_PASS = os.environ.get('DAEMON_RPC_PASS', '')
 DEVICE_DOMAIN_NAME = os.environ.get('DEVICE_DOMAIN_NAME', '')
+COMPACT_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'compact.py')
 PUBLIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'public')
 
 RESTART_DELAY = 15
@@ -90,23 +91,40 @@ def pump_output(stream):
     for raw in iter(stream.readline, b''):
         line = raw.decode('utf-8', 'replace').rstrip()
         log_lines.append(line)
+        if 'compacting the index' in line:
+            state['message'] = 'Compacting the index. This can take a while…'
         print(line, flush=True)
+
+
+def run_child(command):
+    '''Run a command with ElectrumX's environment, log its output and return its exit code.'''
+    global child
+    process = child = subprocess.Popen(
+        command, cwd=ELECTRUMX_DIR, env=electrumx_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if shutting_down.is_set():
+        # the signal arrived before there was a child to stop
+        process.terminate()
+    pump_output(process.stdout)
+    code = process.wait()
+    child = None
+    return code
 
 
 def run_electrumx():
     '''Keep ElectrumX running until we are asked to shut down.'''
-    global child, serving
+    global serving
     os.makedirs(DB_DIRECTORY, exist_ok=True)
     while not shutting_down.is_set():
         log('starting ElectrumX')
         serving = False
         state.update(phase='starting', message='Starting ElectrumX…', dbHeight=None, daemonHeight=None, sessions=0)
-        child = subprocess.Popen(
-            [sys.executable, os.path.join(ELECTRUMX_DIR, 'electrumx_server')],
-            cwd=ELECTRUMX_DIR, env=electrumx_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        pump_output(child.stdout)
-        code = child.wait()
-        child = None
+        # Usually returns at once; see compact.py. If it fails, ElectrumX may still be able to run.
+        code = run_child([sys.executable, COMPACT_SCRIPT])
+        if shutting_down.is_set():
+            return
+        if code != 0:
+            log('index compaction failed with code {}'.format(code))
+        code = run_child([sys.executable, os.path.join(ELECTRUMX_DIR, 'electrumx_server')])
         log('ElectrumX exited with code {}'.format(code))
         if shutting_down.is_set():
             return

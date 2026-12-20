@@ -1,0 +1,22 @@
+diff --git a/electrumx/lib/server_base.py b/electrumx/lib/server_base.py
+index a294510..b9f6dca 100644
+--- a/electrumx/lib/server_base.py
++++ b/electrumx/lib/server_base.py
+@@ -94,7 +94,16 @@ class ServerBase(object):
+         loop.set_exception_handler(self.on_exception)
+ 
+         shutdown_event = asyncio.Event()
+-        server_task = await spawn(self.serve(shutdown_event))
++
++        async def serve():
++            # Without this a crash in serve() leaves the process waiting
++            # forever for a signal, with its listening ports closed
++            try:
++                await self.serve(shutdown_event)
++            finally:
++                shutdown_event.set()
++
++        server_task = await spawn(serve())
+         # Wait for shutdown, log on receipt of the event
+         await shutdown_event.wait()
+         self.logger.info('shutting down')

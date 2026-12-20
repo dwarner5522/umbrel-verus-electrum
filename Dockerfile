@@ -21,19 +21,23 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation /build/verushash
 COPY requirements.txt /build/requirements.txt
 RUN pip install --no-cache-dir -r /build/requirements.txt
 
-# VerusCoin's ElectrumX fork, plus two fixes: hash current (VerusHash 2.2 and 2.3 / PBaaS) headers correctly,
-# and build the header merkle cache in batches instead of loading every header into memory at once
+# VerusCoin's ElectrumX fork, plus three fixes: hash current (VerusHash 2.2 and 2.3 / PBaaS) headers correctly,
+# build the header merkle cache in batches instead of loading every header into memory at once,
+# and exit when the server task crashes (it used to hang with its ports closed) so the supervisor restarts it
 ARG ELECTRUMX_COMMIT=2281692cb25554429ac8014e7801ef207810b03a
 COPY patches /build/patches
 RUN set -eux; \
 	git clone https://github.com/VerusCoin/electrumx /opt/electrumx; \
 	cd /opt/electrumx; \
 	git checkout --detach "${ELECTRUMX_COMMIT}"; \
-	git apply /build/patches/verus-hash-v2b2.patch /build/patches/batched-header-hashes.patch; \
+	git apply /build/patches/verus-hash-v2b2.patch /build/patches/batched-header-hashes.patch \
+		/build/patches/exit-on-crash.patch; \
 	rm -rf .git tests docs contrib
 
 COPY tests /build/tests
-RUN python /build/tests/selftest.py /opt/electrumx
+COPY app/compact.py /build/app/compact.py
+RUN python /build/tests/selftest.py /opt/electrumx \
+	&& python /build/tests/compacttest.py /opt/electrumx /build/app/compact.py
 
 FROM python:3.8-slim-bookworm
 
