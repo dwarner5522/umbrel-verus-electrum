@@ -1,7 +1,9 @@
 '''Runs ElectrumX for Verus and serves a status page, its JSON API and an Umbrel widget.
 
-Standard library only. ElectrumX itself runs as a child process from /opt/electrumx.
+Standard library only, apart from reading the index height. ElectrumX itself runs as a child process
+from /opt/electrumx.
 '''
+import base64
 import collections
 import json
 import os
@@ -11,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlsplit
 
@@ -30,6 +33,13 @@ PUBLIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'public')
 
 RESTART_DELAY = 15
 POLL_INTERVAL = 5
+NODE_POLL_INTERVAL = 15
+# The node counts as synced once its newest block is younger than this (seconds)
+SYNCED_TIP_AGE = 24 * 60 * 60
+# An index within this many blocks of the node has nothing left to index in bulk
+NEARLY_CAUGHT_UP = 1000
+# Wallets can use the server while it is at most this many blocks behind the node
+READY_BLOCKS_BEHIND = 100
 
 MIME = {
     '.html': 'text/html; charset=utf-8',
@@ -110,6 +120,66 @@ def run_child(command):
     return code
 
 
+def node_info():
+    '''verusd's getinfo. Raises an exception while verusd is down or still starting.'''
+    auth = base64.b64encode('{}:{}'.format(DAEMON_RPC_USER, DAEMON_RPC_PASS).encode()).decode()
+    request = urllib.request.Request(
+        'http://{}:{}/'.format(DAEMON_HOST, DAEMON_RPC_PORT),
+        json.dumps({'id': 1, 'method': 'getinfo', 'params': []}).encode(),
+        {'Authorization': 'Basic ' + auth, 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        info = json.loads(response.read().decode())['result']
+    if not isinstance(info, dict):
+        raise ValueError('unexpected getinfo reply')
+    return info
+
+
+def index_height():
+    '''Height of the index on disk, -1 if there is none. ElectrumX must not be running.'''
+    try:
+        from compact import read_state
+        return read_state('utxo', b'state').get('height', -1)
+    except Exception as error:
+        log('could not read the index height: {}'.format(error))
+        return -1
+
+
+def node_ready(info, height):
+    blocks = info.get('blocks') or 0
+    if blocks <= 0:
+        return False
+    if time.time() - (info.get('tiptime') or 0) < SYNCED_TIP_AGE:
+        return True
+    # The node is behind, perhaps because it is offline. A finished index can still serve wallets.
+    return height > 0 and abs(blocks - height) <= NEARLY_CAUGHT_UP
+
+
+def wait_for_node():
+    '''Hold ElectrumX back until the node is synced.
+
+    ElectrumX indexes in bulk only until it first catches up with the node; after that it writes to
+    disk after every few blocks. Started next to an empty or syncing node it catches up at once, and
+    then indexes the whole chain the slow way with its port already open.
+    '''
+    height = index_height()
+    last = None
+    while not shutting_down.is_set():
+        try:
+            info = node_info()
+            if node_ready(info, height):
+                return
+            message = 'Waiting for the Verus node to finish syncing…'
+            detail = message
+        except Exception as error:  # down, starting up, or an unusable reply
+            message = 'Waiting for the Verus node…'
+            detail = '{} ({})'.format(message, error)
+        state['message'] = message
+        if detail != last:
+            log(detail)
+            last = detail
+        shutting_down.wait(NODE_POLL_INTERVAL)
+
+
 def run_electrumx():
     '''Keep ElectrumX running until we are asked to shut down.'''
     global serving
@@ -124,6 +194,10 @@ def run_electrumx():
             return
         if code != 0:
             log('index compaction failed with code {}'.format(code))
+        wait_for_node()
+        if shutting_down.is_set():
+            return
+        state['message'] = 'Starting ElectrumX…'
         code = run_child([sys.executable, os.path.join(ELECTRUMX_DIR, 'electrumx_server')])
         log('ElectrumX exited with code {}'.format(code))
         if shutting_down.is_set():
@@ -170,10 +244,11 @@ def poll():
 
         db_height = info.get('db_height') or 0
         daemon_height = info.get('daemon_height') or 0
-        # ElectrumX only opens the Electrum port once it has caught up with the node.
-        # Stop probing after that, so the probe doesn't show up as a wallet connection.
+        # ElectrumX opens the Electrum port when it first catches up with the node, but it can fall
+        # behind again later, so check the height too.
+        # Stop probing once the port is open, so the probe doesn't show up as a wallet connection.
         serving = serving or electrum_port_open()
-        ready = serving
+        ready = serving and db_height > 0 and daemon_height - db_height <= READY_BLOCKS_BEHIND
         state.update(
             phase='ready' if ready else 'syncing',
             message='Ready for wallets' if ready else 'Indexing the blockchain',

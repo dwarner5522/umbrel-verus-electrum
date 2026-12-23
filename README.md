@@ -6,9 +6,9 @@ Docker image for the **Verus Electrum Server** umbrelOS app: [ElectrumX for Veru
 
 - **ElectrumX**: `VerusCoin/electrumx` at a pinned commit (ElectrumX 1.8.6), with one fix in `patches/verus-hash-v2b2.patch`. Without it the server computes wrong block hashes from block 1,053,660 on (VerusHash 2.2 and PBaaS headers) and cannot follow the current chain.
 - **VerusHash**: the `verushash` module in `verushash/`, built from the VerusHash sources of `VerusCoin/verushash-node` with VerusHash 2.3 (Verus v1.3), portable code path only, so it gives the same hashes on x86 and arm64. Its `verushash_v2b2` is the block hash exactly as the Verus daemon v1.3.0 computes it; see `verushash/README.md`. It replaces `VerusCoin/verushashpy`, which has no VerusHash 2.3. It is *not* installed from PyPI: the `verushash` package there is unrelated.
-- **`app/supervisor.py`**: runs ElectrumX, restarts it if it exits, and serves the status page, its API and the Umbrel widget. Standard library only.
+- **`app/supervisor.py`**: runs ElectrumX, restarts it if it exits, and serves the status page, its API and the Umbrel widget. It starts ElectrumX only once the node is synced (newest block under 24 hours old) or the index is already within 1,000 blocks of the node: started next to an empty node, ElectrumX "catches up" at block 0 and then indexes the whole chain in its slow block-by-block mode.
 - **`app/compact.py`**: ElectrumX numbers its index writes with a 16-bit counter and writes on every block, so it stopped working after about 65,000 blocks (45 days). The supervisor runs this before each start; it compacts the index and resets the counter once it passes 40,000. `patches/exit-on-crash.patch` makes a crashed ElectrumX exit, so that it is restarted (and compacted) instead of hanging with its port closed.
-- **`tests/selftest.py`**: runs during the image build. It checks block hashes and txids for real mainnet blocks from every header generation, on each architecture, so a broken hash module fails the build.
+- **`tests/selftest.py`**: runs during the image build. It checks block hashes and txids for real mainnet blocks from every header generation, on each architecture, so a broken hash module fails the build. `tests/compacttest.py` and `tests/supervisortest.py` run there too.
 
 ## Configuration
 

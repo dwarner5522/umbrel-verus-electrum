@@ -35,9 +35,10 @@ RUN set -eux; \
 	rm -rf .git tests docs contrib
 
 COPY tests /build/tests
-COPY app/compact.py /build/app/compact.py
+COPY app/compact.py app/supervisor.py /build/app/
 RUN python /build/tests/selftest.py /opt/electrumx \
-	&& python /build/tests/compacttest.py /opt/electrumx /build/app/compact.py
+	&& python /build/tests/compacttest.py /opt/electrumx /build/app/compact.py \
+	&& python /build/tests/supervisortest.py /build/app
 
 FROM python:3.8-slim-bookworm
 
